@@ -1,0 +1,127 @@
+=================================
+Install NGINX Ingress Controller
+=================================
+kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.10.1/deploy/static/provider/baremetal/deploy.yaml
+
+echo "Waiting for ingress controller to be ready..."
+kubectl wait --namespace ingress-nginx \
+  --for=condition=Ready pod \
+  --selector=app.kubernetes.io/component=controller \
+  --timeout=180s
+
+
+==============================================
+Convert Ingress Controller Service to NodePort
+==============================================
+kubectl patch svc ingress-nginx-controller \
+  -n ingress-nginx \
+  -p '{"spec": {"type": "NodePort"}}'
+
+kubectl get svc -n ingress-nginx
+
+=================================================
+Deploy frontend and backend apps ==> vi apps.yaml
+=================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      containers:
+      - name: frontend
+        image: nginx
+        ports:
+        - containerPort: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend-service
+spec:
+  selector:
+    app: frontend
+  ports:
+    - port: 80
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      containers:
+      - name: backend
+        image: hashicorp/http-echo
+        args:
+          - "-text=Hello from BACKEND"
+        ports:
+          - containerPort: 5678
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-service
+spec:
+  selector:
+    app: backend
+  ports:
+    - port: 80     # exposed inside cluster
+      targetPort: 5678   # backend listens on 5678
+  type: ClusterIP
+======================================
+Create the Ingress ==> vi Ingress.yaml
+======================================
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: demo-ingress
+spec:
+  rules:
+  - http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: frontend-service
+            port:
+              number: 80
+      - path: /api
+        pathType: Prefix
+        backend:
+          service:
+            name: backend-service
+            port:
+              number: 80
+==========================
+Get NodePort + Node IP
+==========================
+export PORT=$(kubectl get svc -n ingress-nginx ingress-nginx-controller -o jsonpath='{.spec.ports[0].nodePort}')
+export NODEIP=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[0].address}')
+
+echo "Frontend: http://$NODEIP:$PORT/"
+echo "Backend:  http://$NODEIP:$PORT/api"
+=====
+Test
+=====
+curl http://$NODEIP:$PORT/
+curl http://$NODEIP:$PORT/api
+================================
